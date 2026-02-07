@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>💘 Will you be my Valentine?</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at top, #ffe6f0, #fff);
+      color: #2b2b2b;
+      overflow: hidden;
+    }
+    .card {
+      position: relative;
+      z-index: 2;
+      width: min(560px, 92vw);
+      background: rgba(255,255,255,0.75);
+      border: 1px solid rgba(0,0,0,0.06);
+      border-radius: 24px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.12);
+      padding: 28px;
+      text-align: center;
+      backdrop-filter: blur(10px);
+    }
+    h1 { margin: 0 0 6px; font-size: 1.2rem; font-weight: 500; }
+    p { margin: 0 0 18px; font-size: 1.05rem; line-height: 1.4; }
+    .buttons {
+      display: flex;
+      gap: 14px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-top: 16px;
+    }
+    button {
+      border: 0;
+      border-radius: 999px;
+      padding: 12px 18px;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: transform 0.08s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+      box-shadow: 0 10px 18px rgba(0,0,0,0.10);
+      user-select: none;
+    }
+    button:active { transform: scale(0.98); }
+    #yesBtn { background: #ff3b7a; color: white; }
+    #yesBtn:hover { box-shadow: 0 14px 22px rgba(255,59,122,0.25); }
+    #noBtn  { background: #f2f2f2; color: #333; }
+    #noBtn:hover  { box-shadow: 0 14px 22px rgba(0,0,0,0.10); }
+
+    /* Dodge/orbit mode: keep the button in the flex layout and move it visually */
+    #noBtn.dodge {
+      position: relative;
+      z-index: 5;
+      will-change: transform;
+    }
+
+    .tiny {
+      margin-top: 12px;
+      font-size: 0.9rem;
+      opacity: 0.75;
+    }
+
+    /* Hooray screen */
+    .hooray h1 { font-size: 2.2rem; }
+    .hooray .hearts {
+      font-size: 2rem;
+      letter-spacing: 6px;
+      margin: 10px 0 6px;
+      animation: float 1.6s ease-in-out infinite;
+    }
+    @keyframes float {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+
+    .confetti {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.9;
+      z-index: 1;
+    }
+
+    /* Trail disabled */
+    #trail { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card" id="card">
+    <h1 id="title">💘 Hey you</h1>
+    <p id="message">I have a very important question for you…<br/>
+      <strong style="font-size:1.9rem; display:block; margin-top:6px;">Will you be my Valentine?</strong>
+    </p>
+
+    <div class="buttons" id="buttons">
+      <button id="yesBtn">Yes 💖</button>
+      <button id="noBtn">No 🙈</button>
+    </div>
+
+    <div class="tiny" id="hint">Tip: there is definitely a correct answer 😌</div>
+  </div>
+
+  <canvas id="trail" aria-hidden="true"></canvas>
+  <canvas class="confetti" id="confetti" aria-hidden="true"></canvas>
+
+  <script>
+    const titleEl = document.getElementById("title");
+    const msgEl = document.getElementById("message");
+    const yesBtn = document.getElementById("yesBtn");
+    const noBtn = document.getElementById("noBtn");
+    const buttons = document.getElementById("buttons");
+    const card = document.getElementById("card");
+    const hint = document.getElementById("hint");
+
+    let noCount = 0;
+    let dodgeClickCount = 0; // counts attempts to click No during dodge phase
+
+    // Dodge behavior settings
+    let dodgeEnabled = false;
+    let dodgeHard = false; // during hard phase it's basically unclickable
+    const dodgeDurationMs = 4500; // hard phase duration
+    const dodgeRadius = 140; // how close the cursor can get before it speeds up
+    let lastPointer = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+
+    // Heart/orbit animation state
+    let orbitRaf = 0;
+    let orbitTheta = 0;
+    let orbitPointerHandler = null;
+    let orbitRx = 0;
+    let orbitRy = 0;
+    let orbitRxTarget = 0;
+    let orbitRyTarget = 0;
+
+    // ===== Trail =====
+    const trailCanvas = document.getElementById("trail");
+    const trailCtx = trailCanvas.getContext("2d");
+    let trailRunning = false;
+    let trailPrev = null;
+
+    function trailResize() {
+      trailCanvas.width = window.innerWidth * devicePixelRatio;
+      trailCanvas.height = window.innerHeight * devicePixelRatio;
+      trailCtx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+      trailCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    }
+
+    function trailStart() {
+      trailRunning = true;
+      trailPrev = null;
+      trailCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    }
+
+    function trailStop() {
+      trailRunning = false;
+      trailPrev = null;
+      trailCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    }
+
+    function trailFade() {
+      if (!trailRunning) return;
+      // erase gently for a fading trail
+      trailCtx.save();
+      trailCtx.globalCompositeOperation = "destination-out";
+      trailCtx.fillStyle = "rgba(0,0,0,0.08)";
+      trailCtx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+      trailCtx.restore();
+    }
+
+    function trailDrawPoint(x, y) {
+      if (!trailRunning) return;
+      if (!trailPrev) {
+        trailPrev = { x, y };
+        return;
+      }
+
+      const hue = (performance.now() * 0.08) % 360;
+      trailCtx.save();
+      trailCtx.globalCompositeOperation = "source-over";
+      trailCtx.lineCap = "round";
+      trailCtx.lineJoin = "round";
+      trailCtx.strokeStyle = `hsla(${hue}, 95%, 60%, 0.85)`;
+      trailCtx.lineWidth = 10;
+
+      trailCtx.beginPath();
+      trailCtx.moveTo(trailPrev.x, trailPrev.y);
+      trailCtx.lineTo(x, y);
+      trailCtx.stroke();
+      trailCtx.restore();
+
+      trailPrev = { x, y };
+    }
+
+    // ===== Confetti (infinite on hooray) =====
+    const canvas = document.getElementById("confetti");
+    const ctx = canvas.getContext("2d");
+    let confettiOn = false;
+    let pieces = [];
+
+    function resizeCanvas() {
+      canvas.width = window.innerWidth * devicePixelRatio;
+      canvas.height = window.innerHeight * devicePixelRatio;
+      ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+    }
+
+    window.addEventListener("resize", () => {
+      resizeCanvas();
+      trailResize();
+    });
+
+    resizeCanvas();
+    trailResize();
+
+    function startConfetti() {
+      confettiOn = true;
+      pieces = Array.from({ length: 160 }, () => ({
+        x: Math.random() * window.innerWidth,
+        y: -20 - Math.random() * window.innerHeight,
+        r: 2 + Math.random() * 4,
+        vx: -1 + Math.random() * 2,
+        vy: 2 + Math.random() * 4,
+        rot: Math.random() * Math.PI,
+        vr: -0.1 + Math.random() * 0.2,
+      }));
+      requestAnimationFrame(tick);
+    }
+
+    function tick() {
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      for (const p of pieces) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rot += p.vr;
+
+        if (p.y > window.innerHeight + 30) {
+          p.y = -20;
+          p.x = Math.random() * window.innerWidth;
+        }
+        if (p.x < -30) p.x = window.innerWidth + 30;
+        if (p.x > window.innerWidth + 30) p.x = -30;
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillRect(-p.r, -p.r, p.r * 2.2, p.r * 2.2);
+        ctx.restore();
+      }
+      if (confettiOn) requestAnimationFrame(tick);
+    }
+
+    // ===== Heart dodge =====
+    function enableDodge() {
+      dodgeClickCount = 0; // reset dodge click counter
+      dodgeEnabled = true;
+      dodgeHard = true;
+      noBtn.classList.add("dodge");
+
+      // Show trail while it's doing the heart path
+      /* trail disabled */
+
+      hint.textContent = "😼 Nice try.";
+      hint.style.opacity = 0.9;
+
+      orbitTheta = 0;
+      orbitRx = 0;
+      orbitRy = 0;
+
+      // Track pointer for smooth anti-catch speed boost
+      orbitPointerHandler = (e) => {
+        lastPointer = { x: e.clientX, y: e.clientY };
+      };
+      document.addEventListener("pointermove", orbitPointerHandler);
+
+      const orbitTick = () => {
+        if (!dodgeEnabled) return;
+
+        // Compute sizes based on card so it goes around the text box
+        const hardRx = Math.max(card.offsetWidth * 0.65, 300);
+        const hardRy = Math.max(card.offsetHeight * 0.50, 240);
+        const easyRx = hardRx * 0.55; // smaller when easier to click
+        const easyRy = hardRy * 0.55;
+
+        orbitRxTarget = dodgeHard ? hardRx : easyRx;
+        orbitRyTarget = dodgeHard ? hardRy : easyRy;
+
+        // Smooth ramp
+        orbitRx += (orbitRxTarget - orbitRx) * 0.10;
+        orbitRy += (orbitRyTarget - orbitRy) * 0.10;
+
+        // Much slower when it becomes reachable
+        let speed = dodgeHard ? 0.09 : 0.015;
+
+        // Smooth anti-catch: speed up when cursor close (hard phase only)
+        const r = noBtn.getBoundingClientRect();
+        const btnCx = r.left + r.width / 2;
+        const btnCy = r.top + r.height / 2;
+        const d = Math.hypot(btnCx - lastPointer.x, btnCy - lastPointer.y);
+        if (dodgeHard && d < dodgeRadius) {
+          const t = (dodgeRadius - d) / dodgeRadius; // 0..1
+          speed += 0.22 * t;
+        }
+
+        // Heart curve
+        const t = orbitTheta;
+        const hx = 16 * Math.pow(Math.sin(t), 3);
+        const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+
+        // Normalize and scale
+        const dx = orbitRx * (hx / 18);
+        const dy = -orbitRy * (hy / 18);
+
+        noBtn.style.transform = `translate(${dx}px, ${dy}px)`;
+
+        // Trail follows the ACTUAL rendered position each frame
+        /* trail disabled */
+
+        orbitTheta += speed;
+        orbitRaf = requestAnimationFrame(orbitTick);
+      };
+
+      cancelAnimationFrame(orbitRaf);
+      orbitRaf = requestAnimationFrame(orbitTick);
+
+      // After the hard phase: keep moving, but smaller radius + easier to click
+      setTimeout(() => {
+        if (!dodgeEnabled) return;
+        dodgeHard = false;
+        hint.textContent = "Okay okay… you can try now 😅";
+        hint.style.opacity = 0.85;
+      }, dodgeDurationMs);
+    }
+
+    function maybeDodge() {
+      if (!dodgeEnabled) return;
+      if (dodgeHard) orbitTheta += 0.15;
+    }
+
+    function stopDodge() {
+      dodgeEnabled = false;
+      dodgeHard = false;
+      cancelAnimationFrame(orbitRaf);
+      if (orbitPointerHandler) document.removeEventListener("pointermove", orbitPointerHandler);
+      orbitPointerHandler = null;
+      /* trail disabled */
+
+      if (noBtn && noBtn.classList) {
+        noBtn.classList.remove("dodge");
+        noBtn.style.transform = "";
+      }
+    }
+
+    // ===== UI flows =====
+    function goHooray() {
+      // Reset any state changes caused by clicking "No"
+      titleEl.style.display = "";
+      yesBtn.style.transform = "";
+      yesBtn.style.boxShadow = "";
+      stopDodge();
+
+      card.classList.add("hooray");
+      titleEl.textContent = "YAAAAY!! 💞";
+      msgEl.innerHTML = `
+        You just made me the happiest person 😍<br/>
+        <strong>Happy Valentine’s Day!</strong><br/><br/>
+        Here’s to us, to laughs, and to many more cute moments ✨
+      `;
+      buttons.innerHTML = `<button id="okBtn">Hooray! 🎉</button>`;
+      hint.textContent = "💘 I love you.";
+
+      startConfetti();
+      let hoorayClicks = 0;
+      document.getElementById("okBtn").addEventListener("click", () => {
+        hoorayClicks += 1;
+
+        // Keep the old behavior: each click adds a P.S. line.
+        // But on the 3rd click (and after), switch the message.
+        if (hoorayClicks < 3) {
+          msgEl.innerHTML += `<br/><br/>P.S. You’re my favorite human 🥰`;
+        } else {
+          msgEl.innerHTML += `<br/><br/>P.S. You can stop clicking me now 😄💘`;
+        }
+      });
+    }
+
+    function noFlow() {
+      // Hide the small intro title once she clicks No (keeps focus on the interaction)
+      titleEl.style.display = "none";
+      noCount += 1;
+
+      if (noCount === 1) {
+        msgEl.textContent = "Did you mean to click yes?";
+      } else if (noCount === 2) {
+        msgEl.textContent = "What if I buy you pickles 🥒";
+      } else if (noCount === 3) {
+        msgEl.textContent = "Really… not even for pickles? You know I also got you flowers right? 🌸";
+      } else if (noCount === 4) {
+        msgEl.textContent = "Okay okay… try clicking ‘No’ now 😏";
+        enableDodge();
+      } else {
+        msgEl.innerHTML = "<strong>An error occurred.</strong> 😵‍💫<br/>No is currently unavailable. Please try Yes instead 💖";
+        stopDodge();
+        noBtn.remove();
+        yesBtn.style.transform = "scale(1.08)";
+        yesBtn.style.boxShadow = "0 18px 28px rgba(255,59,122,0.35)";
+      }
+    }
+
+    yesBtn.addEventListener("click", goHooray);
+
+    noBtn.addEventListener("click", (e) => {
+      // During hard dodge, clicking should never succeed
+      if (dodgeEnabled && dodgeHard) {
+        e.preventDefault();
+        dodgeClickCount += 1;
+        orbitTheta += 0.9;
+        if (dodgeClickCount === 3) {
+          hint.textContent = "You can stop clicking me now 😄";
+          hint.style.opacity = 0.9;
+        }
+        return;
+      }
+      noFlow();
+    });
+
+    noBtn.addEventListener("mouseenter", maybeDodge);
+    noBtn.addEventListener("mouseover", maybeDodge);
+    noBtn.addEventListener("touchstart", (e) => {
+      if (dodgeEnabled && dodgeHard) {
+        e.preventDefault();
+        maybeDodge();
+      }
+    }, { passive: false });
+  </script>
+</body>
+</html>
